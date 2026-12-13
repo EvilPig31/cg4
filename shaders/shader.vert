@@ -1,17 +1,29 @@
 #version 450
 
-layout(binding = 0) uniform UniformBufferObject {
-    mat4 model;
+layout(std140, set = 0, binding = 0) uniform SceneData {
     mat4 view;
     mat4 proj;
-} ubo;
+    vec4 cameraPos;
+    vec4 ambientColorIntensity;
+    vec4 lightDirectionIntensity;
+    vec4 lightColor;
+} scene;
+
+layout(std140, set = 1, binding = 0) uniform ModelData {
+    mat4 model;
+    vec4 albedo;
+    vec4 specularShininess;
+} model;
 
 layout(location = 0) in vec3 inPosition;
-layout(location = 1) in vec3 inColor;
+layout(location = 1) in vec3 inNormal;
 
-layout(location = 0) out vec3 fragColor;
+layout(location = 0) out vec3 fragNormal;
+layout(location = 1) out vec3 fragPosition;
 
 void main() {
-    gl_Position = ubo.proj * ubo.view * ubo.model * vec4(inPosition, 1.0);
-    fragColor = inColor;
+    vec4 worldPos = model.model * vec4(inPosition, 1.0);
+    fragPosition = worldPos.xyz;
+    fragNormal = mat3(model.model) * inNormal;
+    gl_Position = scene.proj * scene.view * worldPos;
 }

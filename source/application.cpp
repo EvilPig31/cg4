@@ -5,65 +5,53 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/constants.hpp>
-#include <stdexcept>
 #include <array>
 #include <cstring>
 #include <cmath>
 #include <algorithm>
+#include <vector>
 
 namespace application {
 
 struct Vertex {
     glm::vec3 pos;
-    glm::vec3 color;
+    glm::vec3 normal;
 
     static VkVertexInputBindingDescription getBindingDescription() {
-        VkVertexInputBindingDescription bindingDescription{};
-        bindingDescription.binding = 0;
-        bindingDescription.stride = sizeof(Vertex);
-        bindingDescription.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
-        return bindingDescription;
+        VkVertexInputBindingDescription b{};
+        b.binding = 0;
+        b.stride = sizeof(Vertex);
+        b.inputRate = VK_VERTEX_INPUT_RATE_VERTEX;
+        return b;
     }
 
     static std::array<VkVertexInputAttributeDescription, 2> getAttributeDescriptions() {
-        std::array<VkVertexInputAttributeDescription, 2> attributeDescriptions{};
-
-        attributeDescriptions[0].binding = 0;
-        attributeDescriptions[0].location = 0;
-        attributeDescriptions[0].format = VK_FORMAT_R32G32B32_SFLOAT;
-        attributeDescriptions[0].offset = offsetof(Vertex, pos);
-
-        attributeDescriptions[1].binding = 0;
-        attributeDescriptions[1].location = 1;
-        attributeDescriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-        attributeDescriptions[1].offset = offsetof(Vertex, color);
-
-        return attributeDescriptions;
+        std::array<VkVertexInputAttributeDescription, 2> a{};
+        a[0].binding = 0; a[0].location = 0;
+        a[0].format = VK_FORMAT_R32G32B32_SFLOAT;
+        a[0].offset = offsetof(Vertex, pos);
+        a[1].binding = 0; a[1].location = 1;
+        a[1].format = VK_FORMAT_R32G32B32_SFLOAT;
+        a[1].offset = offsetof(Vertex, normal);
+        return a;
     }
 };
 
-// Вспомогательные функции для генерации додекаэдра
+// --- Генерация додекаэдра с усреднёнными нормалями ---
 struct V3 { float x, y, z; };
-
-float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-V3 cross(V3 a, V3 b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; }
-V3 normalize(V3 a) { float l = std::sqrt(dot(a, a)); return { a.x / l, a.y / l, a.z / l }; }
-
-Vertex makeVertex(float x, float y, float z) {
-    Vertex v;
-    v.pos = glm::vec3(x, y, z);
-    // Процедурный цвет: координаты из [-1, 1] в [0, 1]
-    v.color = glm::vec3((x + 1.0f) * 0.5f, (y + 1.0f) * 0.5f, (z + 1.0f) * 0.5f);
-    return v;
+static float dot3(V3 a, V3 b) { return a.x*b.x + a.y*b.y + a.z*b.z; }
+static V3 cross3(V3 a, V3 b) {
+    return { a.y*b.z - a.z*b.y, a.z*b.x - a.x*b.z, a.x*b.y - a.y*b.x };
+}
+static V3 norm3(V3 a) {
+    float l = std::sqrt(dot3(a, a));
+    return { a.x/l, a.y/l, a.z/l };
 }
 
-// Генерация додекаэдра
-std::vector<Vertex> generateDodecahedronVertices() {
-    std::vector<Vertex> vertices;
+static void generateDodecahedron(std::vector<Vertex>& verts, std::vector<uint32_t>& idx) {
     const float phi = (1.0f + std::sqrt(5.0f)) / 2.0f;
     const float ip = 1.0f / phi;
 
-    // 20 вершин
     std::vector<V3> pts;
     for (float x : {-1.0f, 1.0f})
         for (float y : {-1.0f, 1.0f})
@@ -71,385 +59,515 @@ std::vector<Vertex> generateDodecahedronVertices() {
                 pts.push_back({x, y, z});
     for (float a : {-1.0f, 1.0f})
         for (float b : {-1.0f, 1.0f}) {
-            pts.push_back({0.0f, a * ip, b * phi});
-            pts.push_back({a * ip, b * phi, 0.0f});
-            pts.push_back({a * phi, 0.0f, b * ip});
+            pts.push_back({0.0f, a*ip, b*phi});
+            pts.push_back({a*ip, b*phi, 0.0f});
+            pts.push_back({a*phi, 0.0f, b*ip});
         }
 
-    // Нормализуем на сферу радиуса sqrt(3)
     const float R = std::sqrt(3.0f);
-    for (auto& p : pts) {
-        p = { p.x / R, p.y / R, p.z / R };
-        vertices.push_back(makeVertex(p.x, p.y, p.z));
-    }
+    for (auto& p : pts) p = { p.x/R, p.y/R, p.z/R };
 
-    return vertices;
-}
-
-std::vector<uint32_t> generateDodecahedronIndices(const std::vector<Vertex>& vertices) {
-    std::vector<uint32_t> indices;
-    const float phi = (1.0f + std::sqrt(5.0f)) / 2.0f;
-
-    // Извлекаем позиции вершин
-    std::vector<V3> pts;
-    for (const auto& v : vertices) {
-        pts.push_back({v.pos.x, v.pos.y, v.pos.z});
-    }
-
-    // Нормали 12 граней додекаэдра
-    std::vector<V3> normals;
+    // нормали 12 граней
+    std::vector<V3> faceNormals;
     for (float a : {-1.0f, 1.0f})
         for (float b : {-1.0f, 1.0f}) {
-            normals.push_back({0.0f, a * phi, b});
-            normals.push_back({a, 0.0f, b * phi});
-            normals.push_back({a * phi, b, 0.0f});
+            faceNormals.push_back(norm3({0.0f, a*phi, b}));
+            faceNormals.push_back(norm3({a, 0.0f, b*phi}));
+            faceNormals.push_back(norm3({a*phi, b, 0.0f}));
         }
 
-    // Для каждой грани находим 5 ближайших вершин и сортируем их
-    for (V3 n : normals) {
-        n = normalize(n);
-
+    // усредняем нормали вершин по граням
+    std::vector<V3> vn(pts.size(), {0,0,0});
+    std::vector<int> vc(pts.size(), 0);
+    for (V3 n : faceNormals) {
         float best = -2.0f;
-        for (auto& p : pts) best = std::max(best, dot(p, n));
-
-        std::vector<uint16_t> face;
+        for (auto& p : pts) best = std::max(best, dot3(p, n));
         for (size_t i = 0; i < pts.size(); ++i)
-            if (dot(pts[i], n) > best - 1e-3f) face.push_back(static_cast<uint16_t>(i));
-
-        V3 axis = (std::fabs(n.x) < 0.9f) ? V3{1, 0, 0} : V3{0, 1, 0};
-        V3 u = normalize(cross(n, axis));
-        V3 w = cross(n, u);
-
-        std::vector<std::pair<float, uint16_t>> sorted;
-        for (uint16_t idx : face)
-            sorted.push_back({ std::atan2(dot(pts[idx], w), dot(pts[idx], u)), idx });
-        std::sort(sorted.begin(), sorted.end());
-
-        // Триангуляция веером
-        for (size_t i = 1; i + 1 < sorted.size(); ++i) {
-            indices.push_back(sorted[0].second);
-            indices.push_back(sorted[i].second);
-            indices.push_back(sorted[i + 1].second);
+            if (dot3(pts[i], n) > best - 1e-3f) {
+                vn[i].x += n.x; vn[i].y += n.y; vn[i].z += n.z;
+                vc[i]++;
+            }
+    }
+    for (size_t i = 0; i < pts.size(); ++i)
+        if (vc[i] > 0) {
+            vn[i].x /= vc[i]; vn[i].y /= vc[i]; vn[i].z /= vc[i];
+            vn[i] = norm3(vn[i]);
         }
+
+    verts.clear();
+    for (size_t i = 0; i < pts.size(); ++i) {
+        Vertex v;
+        v.pos = glm::vec3(pts[i].x, pts[i].y, pts[i].z);
+        v.normal = glm::vec3(vn[i].x, vn[i].y, vn[i].z);
+        verts.push_back(v);
     }
 
-    return indices;
+    // индексы: сортируем 5 вершин каждой грани по углу вокруг нормали
+    idx.clear();
+    for (V3 n : faceNormals) {
+        float best = -2.0f;
+        for (auto& p : pts) best = std::max(best, dot3(p, n));
+        std::vector<uint16_t> face;
+        for (size_t i = 0; i < pts.size(); ++i)
+            if (dot3(pts[i], n) > best - 1e-3f) face.push_back(static_cast<uint16_t>(i));
+
+        V3 axis = (std::fabs(n.x) < 0.9f) ? V3{1,0,0} : V3{0,1,0};
+        V3 u = norm3(cross3(n, axis));
+        V3 w = cross3(n, u);
+        std::vector<std::pair<float, uint16_t>> sorted;
+        for (uint16_t i : face)
+            sorted.push_back({ std::atan2(dot3(pts[i], w), dot3(pts[i], u)), i });
+        std::sort(sorted.begin(), sorted.end());
+
+        for (size_t i = 1; i + 1 < sorted.size(); ++i) {
+            idx.push_back(sorted[0].second);
+            idx.push_back(sorted[i].second);
+            idx.push_back(sorted[i+1].second);
+        }
+    }
 }
 
-struct UniformBufferObject {
-    glm::mat4 model;
+// --- Uniform-буферы (vec4 для std140) ---
+struct SceneData {
     glm::mat4 view;
     glm::mat4 proj;
+    glm::vec4 cameraPos;
+    glm::vec4 ambientColorIntensity;
+    glm::vec4 lightDirectionIntensity;
+    glm::vec4 lightColor;
 };
 
-VkBuffer vertexBuffer;
-VmaAllocation vertexBufferAllocation;
-VkBuffer indexBuffer;
-VmaAllocation indexBufferAllocation;
-VkBuffer uniformBuffer;
-VmaAllocation uniformBufferAllocation;
+struct ModelData {
+    glm::mat4 model;
+    glm::vec4 albedo;
+    glm::vec4 specularShininess;
+};
 
-VkDescriptorSetLayout descriptorSetLayout;
-VkDescriptorPool descriptorPool;
-VkDescriptorSet descriptorSet;
+// --- Vulkan-ресурсы ---
+VkBuffer vertexBuffer; VmaAllocation vertexAlloc;
+VkBuffer indexBuffer; VmaAllocation indexAlloc;
+VkBuffer sceneBuf; VmaAllocation sceneAlloc;
+VkBuffer modelBuf; VmaAllocation modelAlloc;
+
+VkDescriptorSetLayout sceneLayout;
+VkDescriptorSetLayout modelLayout;
+VkDescriptorPool descPool;
+VkDescriptorSet sceneSet;
+VkDescriptorSet modelSet;
 
 VkPipelineLayout pipelineLayout;
-VkPipeline graphicsPipeline;
+VkPipeline pipeline;
 
-VkCommandPool stagingCommandPool;
-VkCommandBuffer stagingCommandBuffer;
-float rotation = 0.0f;
+VkCommandPool stagingPool;
+VkCommandBuffer stagingCmd;
 
-void createStagingResources() {
-    VkCommandPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-    poolInfo.queueFamilyIndex = graphics::internal::context.graphics_queue_index;
-    vkCreateCommandPool(graphics::internal::context.device, &poolInfo, nullptr, &stagingCommandPool);
+// --- Параметры ---
+struct Camera {
+    glm::vec3 position = glm::vec3(0.0f, 0.0f, 5.0f);
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float fov = 45.0f;
+} camera;
 
-    VkCommandBufferAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    allocInfo.commandPool = stagingCommandPool;
-    allocInfo.commandBufferCount = 1;
-    vkAllocateCommandBuffers(graphics::internal::context.device, &allocInfo, &stagingCommandBuffer);
+struct Light {
+    glm::vec3 direction = glm::normalize(glm::vec3(0.5f, -1.0f, -0.5f));
+    glm::vec3 color = glm::vec3(1.0f, 1.0f, 1.0f);
+    float intensity = 1.0f;
+} light;
+
+struct Material {
+    glm::vec3 albedo = glm::vec3(0.7f, 0.7f, 0.7f);
+    glm::vec3 specularColor = glm::vec3(1.0f, 1.0f, 1.0f);
+    float shininess = 32.0f;
+} material;
+
+glm::vec3 ambientColor = glm::vec3(0.15f, 0.15f, 0.15f);
+float ambientIntensity = 0.3f;
+
+static void createStaging() {
+    auto& c = graphics::internal::context;
+    VkCommandPoolCreateInfo pi{};
+    pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+    pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
+    pi.queueFamilyIndex = c.graphics_queue_index;
+    vkCreateCommandPool(c.device, &pi, nullptr, &stagingPool);
+    VkCommandBufferAllocateInfo ai{};
+    ai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+    ai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    ai.commandPool = stagingPool;
+    ai.commandBufferCount = 1;
+    vkAllocateCommandBuffers(c.device, &ai, &stagingCmd);
 }
 
-void destroyStagingResources() {
-    vkFreeCommandBuffers(graphics::internal::context.device, stagingCommandPool, 1, &stagingCommandBuffer);
-    vkDestroyCommandPool(graphics::internal::context.device, stagingCommandPool, nullptr);
+static void destroyStaging() {
+    auto& c = graphics::internal::context;
+    vkFreeCommandBuffers(c.device, stagingPool, 1, &stagingCmd);
+    vkDestroyCommandPool(c.device, stagingPool, nullptr);
 }
 
 bool initialize() {
-    createStagingResources();
+    createStaging();
 
-    // Генерируем додекаэдр
-    auto vertices = generateDodecahedronVertices();
-    auto indices = generateDodecahedronIndices(vertices);
+    std::vector<Vertex> verts;
+    std::vector<uint32_t> idx;
+    generateDodecahedron(verts, idx);
 
-    // 1. Vertex Buffer
-    VkDeviceSize vertexBufferSize = sizeof(vertices[0]) * vertices.size();
-    VkBuffer stagingVertexBuffer; VmaAllocation stagingVertexBufferAllocation;
-    graphics::createBuffer(graphics::internal::context.physical_device, graphics::internal::context.device, graphics::internal::context.allocator,
-        vertexBufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingVertexBuffer, stagingVertexBufferAllocation);
+    auto& c = graphics::internal::context;
 
+    // Vertex buffer
+    VkDeviceSize vbs = sizeof(verts[0]) * verts.size();
+    VkBuffer svb; VmaAllocation svba;
+    graphics::createBuffer(c.physical_device, c.device, c.allocator,
+        vbs, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, svb, svba);
     void* data;
-    vmaMapMemory(graphics::internal::context.allocator, stagingVertexBufferAllocation, &data);
-    memcpy(data, vertices.data(), (size_t)vertexBufferSize);
-    vmaUnmapMemory(graphics::internal::context.allocator, stagingVertexBufferAllocation);
+    vmaMapMemory(c.allocator, svba, &data);
+    memcpy(data, verts.data(), (size_t)vbs);
+    vmaUnmapMemory(c.allocator, svba);
+    graphics::createBuffer(c.physical_device, c.device, c.allocator,
+        vbs, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        VMA_MEMORY_USAGE_GPU_ONLY, vertexBuffer, vertexAlloc);
+    graphics::copyBuffer(c.device, svb, vertexBuffer, vbs, c.graphics_queue, stagingPool);
+    vmaDestroyBuffer(c.allocator, svb, svba);
 
-    graphics::createBuffer(graphics::internal::context.physical_device, graphics::internal::context.device, graphics::internal::context.allocator,
-        vertexBufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, VMA_MEMORY_USAGE_GPU_ONLY, vertexBuffer, vertexBufferAllocation);
+    // Index buffer
+    VkDeviceSize ibs = sizeof(idx[0]) * idx.size();
+    VkBuffer sib; VmaAllocation siba;
+    graphics::createBuffer(c.physical_device, c.device, c.allocator,
+        ibs, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, sib, siba);
+    vmaMapMemory(c.allocator, siba, &data);
+    memcpy(data, idx.data(), (size_t)ibs);
+    vmaUnmapMemory(c.allocator, siba);
+    graphics::createBuffer(c.physical_device, c.device, c.allocator,
+        ibs, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
+        VMA_MEMORY_USAGE_GPU_ONLY, indexBuffer, indexAlloc);
+    graphics::copyBuffer(c.device, sib, indexBuffer, ibs, c.graphics_queue, stagingPool);
+    vmaDestroyBuffer(c.allocator, sib, siba);
 
-    graphics::copyBuffer(graphics::internal::context.device, stagingVertexBuffer, vertexBuffer, vertexBufferSize, graphics::internal::context.graphics_queue, stagingCommandPool);
-    vmaDestroyBuffer(graphics::internal::context.allocator, stagingVertexBuffer, stagingVertexBufferAllocation);
+    // Uniform buffers
+    graphics::createBuffer(c.physical_device, c.device, c.allocator,
+        sizeof(SceneData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        VMA_MEMORY_USAGE_CPU_TO_GPU, sceneBuf, sceneAlloc);
+    graphics::createBuffer(c.physical_device, c.device, c.allocator,
+        sizeof(ModelData), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT,
+        VMA_MEMORY_USAGE_CPU_TO_GPU, modelBuf, modelAlloc);
 
-    // 2. Index Buffer
-    VkDeviceSize indexBufferSize = sizeof(indices[0]) * indices.size();
-    VkBuffer stagingIndexBuffer; VmaAllocation stagingIndexBufferAllocation;
-    graphics::createBuffer(graphics::internal::context.physical_device, graphics::internal::context.device, graphics::internal::context.allocator,
-        indexBufferSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VMA_MEMORY_USAGE_CPU_ONLY, stagingIndexBuffer, stagingIndexBufferAllocation);
+    // Descriptor set layouts (два набора: сцена и модель)
+    VkDescriptorSetLayoutBinding sceneBinding{};
+    sceneBinding.binding = 0;
+    sceneBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    sceneBinding.descriptorCount = 1;
+    sceneBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo sli{};
+    sli.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    sli.bindingCount = 1;
+    sli.pBindings = &sceneBinding;
+    vkCreateDescriptorSetLayout(c.device, &sli, nullptr, &sceneLayout);
 
-    vmaMapMemory(graphics::internal::context.allocator, stagingIndexBufferAllocation, &data);
-    memcpy(data, indices.data(), (size_t)indexBufferSize);
-    vmaUnmapMemory(graphics::internal::context.allocator, stagingIndexBufferAllocation);
+    VkDescriptorSetLayoutBinding modelBinding{};
+    modelBinding.binding = 0;
+    modelBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    modelBinding.descriptorCount = 1;
+    modelBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT;
+    VkDescriptorSetLayoutCreateInfo mli{};
+    mli.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+    mli.bindingCount = 1;
+    mli.pBindings = &modelBinding;
+    vkCreateDescriptorSetLayout(c.device, &mli, nullptr, &modelLayout);
 
-    graphics::createBuffer(graphics::internal::context.physical_device, graphics::internal::context.device, graphics::internal::context.allocator,
-        indexBufferSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT, VMA_MEMORY_USAGE_GPU_ONLY, indexBuffer, indexBufferAllocation);
+    // Descriptor pool
+    VkDescriptorPoolSize ps{};
+    ps.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    ps.descriptorCount = 2;
+    VkDescriptorPoolCreateInfo dpi{};
+    dpi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+    dpi.poolSizeCount = 1;
+    dpi.pPoolSizes = &ps;
+    dpi.maxSets = 2;
+    vkCreateDescriptorPool(c.device, &dpi, nullptr, &descPool);
 
-    graphics::copyBuffer(graphics::internal::context.device, stagingIndexBuffer, indexBuffer, indexBufferSize, graphics::internal::context.graphics_queue, stagingCommandPool);
-    vmaDestroyBuffer(graphics::internal::context.allocator, stagingIndexBuffer, stagingIndexBufferAllocation);
+    // Descriptor sets
+    VkDescriptorSetLayout layouts[2] = { sceneLayout, modelLayout };
+    VkDescriptorSet sets[2];
+    VkDescriptorSetAllocateInfo dai{};
+    dai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+    dai.descriptorPool = descPool;
+    dai.descriptorSetCount = 2;
+    dai.pSetLayouts = layouts;
+    vkAllocateDescriptorSets(c.device, &dai, sets);
+    sceneSet = sets[0];
+    modelSet = sets[1];
 
-    // 3. Uniform Buffer
-    VkDeviceSize uniformBufferSize = sizeof(UniformBufferObject);
-    graphics::createBuffer(graphics::internal::context.physical_device, graphics::internal::context.device, graphics::internal::context.allocator,
-        uniformBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VMA_MEMORY_USAGE_CPU_TO_GPU, uniformBuffer, uniformBufferAllocation);
+    VkDescriptorBufferInfo sceneBI{};
+    sceneBI.buffer = sceneBuf;
+    sceneBI.range = sizeof(SceneData);
+    VkDescriptorBufferInfo modelBI{};
+    modelBI.buffer = modelBuf;
+    modelBI.range = sizeof(ModelData);
 
-    // 4. Descriptor Set Layout
-    VkDescriptorSetLayoutBinding uboLayoutBinding{};
-    uboLayoutBinding.binding = 0;
-    uboLayoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    uboLayoutBinding.descriptorCount = 1;
-    uboLayoutBinding.stageFlags = VK_SHADER_STAGE_VERTEX_BIT;
+    VkWriteDescriptorSet w[2]{};
+    w[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w[0].dstSet = sceneSet;
+    w[0].dstBinding = 0;
+    w[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    w[0].descriptorCount = 1;
+    w[0].pBufferInfo = &sceneBI;
+    w[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    w[1].dstSet = modelSet;
+    w[1].dstBinding = 0;
+    w[1].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    w[1].descriptorCount = 1;
+    w[1].pBufferInfo = &modelBI;
+    vkUpdateDescriptorSets(c.device, 2, w, 0, nullptr);
 
-    VkDescriptorSetLayoutCreateInfo layoutInfo{};
-    layoutInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-    layoutInfo.bindingCount = 1;
-    layoutInfo.pBindings = &uboLayoutBinding;
-    vkCreateDescriptorSetLayout(graphics::internal::context.device, &layoutInfo, nullptr, &descriptorSetLayout);
+    // Pipeline layout
+    VkPipelineLayoutCreateInfo pli{};
+    pli.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+    pli.setLayoutCount = 2;
+    pli.pSetLayouts = layouts;
+    vkCreatePipelineLayout(c.device, &pli, nullptr, &pipelineLayout);
 
-    // 5. Descriptor Pool & Set
-    VkDescriptorPoolSize poolSize{};
-    poolSize.type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    poolSize.descriptorCount = 1;
+    // Pipeline
+    auto vertCode = graphics::readFile("shaders/shader.vert.spv");
+    auto fragCode = graphics::readFile("shaders/shader.frag.spv");
+    VkShaderModule vertMod = graphics::createShaderModule(c.device, vertCode);
+    VkShaderModule fragMod = graphics::createShaderModule(c.device, fragCode);
 
-    VkDescriptorPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-    poolInfo.poolSizeCount = 1;
-    poolInfo.pPoolSizes = &poolSize;
-    poolInfo.maxSets = 1;
-    vkCreateDescriptorPool(graphics::internal::context.device, &poolInfo, nullptr, &descriptorPool);
+    VkPipelineShaderStageCreateInfo ss[2]{};
+    ss[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    ss[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
+    ss[0].module = vertMod;
+    ss[0].pName = "main";
+    ss[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    ss[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
+    ss[1].module = fragMod;
+    ss[1].pName = "main";
 
-    VkDescriptorSetAllocateInfo allocInfo{};
-    allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-    allocInfo.descriptorPool = descriptorPool;
-    allocInfo.descriptorSetCount = 1;
-    allocInfo.pSetLayouts = &descriptorSetLayout;
-    vkAllocateDescriptorSets(graphics::internal::context.device, &allocInfo, &descriptorSet);
+    auto bindDesc = Vertex::getBindingDescription();
+    auto attrDesc = Vertex::getAttributeDescriptions();
+    VkPipelineVertexInputStateCreateInfo vi{};
+    vi.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
+    vi.vertexBindingDescriptionCount = 1;
+    vi.pVertexBindingDescriptions = &bindDesc;
+    vi.vertexAttributeDescriptionCount = (uint32_t)attrDesc.size();
+    vi.pVertexAttributeDescriptions = attrDesc.data();
 
-    VkDescriptorBufferInfo bufferInfo{};
-    bufferInfo.buffer = uniformBuffer;
-    bufferInfo.offset = 0;
-    bufferInfo.range = sizeof(UniformBufferObject);
+    VkPipelineInputAssemblyStateCreateInfo ia{};
+    ia.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
+    ia.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
-    VkWriteDescriptorSet descriptorWrite{};
-    descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    descriptorWrite.dstSet = descriptorSet;
-    descriptorWrite.dstBinding = 0;
-    descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    descriptorWrite.descriptorCount = 1;
-    descriptorWrite.pBufferInfo = &bufferInfo;
-    vkUpdateDescriptorSets(graphics::internal::context.device, 1, &descriptorWrite, 0, nullptr);
+    VkDynamicState dyn[] = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
+    VkPipelineDynamicStateCreateInfo ds{};
+    ds.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+    ds.dynamicStateCount = 2;
+    ds.pDynamicStates = dyn;
 
-    // 6. Pipeline Layout
-    VkPipelineLayoutCreateInfo pipelineLayoutInfo{};
-    pipelineLayoutInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    pipelineLayoutInfo.setLayoutCount = 1;
-    pipelineLayoutInfo.pSetLayouts = &descriptorSetLayout;
-    vkCreatePipelineLayout(graphics::internal::context.device, &pipelineLayoutInfo, nullptr, &pipelineLayout);
+    VkPipelineRasterizationStateCreateInfo rs{};
+    rs.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
+    rs.polygonMode = VK_POLYGON_MODE_FILL;
+    rs.cullMode = VK_CULL_MODE_NONE;
+    rs.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
+    rs.lineWidth = 1.0f;
 
-    // 7. Graphics Pipeline
-    auto vertShaderCode = graphics::readFile("shaders/shader.vert.spv");
-    auto fragShaderCode = graphics::readFile("shaders/shader.frag.spv");
+    VkPipelineMultisampleStateCreateInfo ms{};
+    ms.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
+    ms.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
 
-    VkShaderModule vertShaderModule = graphics::createShaderModule(graphics::internal::context.device, vertShaderCode);
-    VkShaderModule fragShaderModule = graphics::createShaderModule(graphics::internal::context.device, fragShaderCode);
+    VkPipelineDepthStencilStateCreateInfo dss{};
+    dss.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
+    dss.depthTestEnable = VK_TRUE;
+    dss.depthWriteEnable = VK_TRUE;
+    dss.depthCompareOp = VK_COMPARE_OP_LESS;
 
-    VkPipelineShaderStageCreateInfo vertShaderStageInfo{};
-    vertShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    vertShaderStageInfo.stage = VK_SHADER_STAGE_VERTEX_BIT;
-    vertShaderStageInfo.module = vertShaderModule;
-    vertShaderStageInfo.pName = "main";
+    VkPipelineColorBlendAttachmentState ba{};
+    ba.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                        VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
+    VkPipelineColorBlendStateCreateInfo bs{};
+    bs.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+    bs.attachmentCount = 1;
+    bs.pAttachments = &ba;
 
-    VkPipelineShaderStageCreateInfo fragShaderStageInfo{};
-    fragShaderStageInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    fragShaderStageInfo.stage = VK_SHADER_STAGE_FRAGMENT_BIT;
-    fragShaderStageInfo.module = fragShaderModule;
-    fragShaderStageInfo.pName = "main";
+    VkGraphicsPipelineCreateInfo pi2{};
+    pi2.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+    pi2.stageCount = 2;
+    pi2.pStages = ss;
+    pi2.pVertexInputState = &vi;
+    pi2.pInputAssemblyState = &ia;
+    pi2.pDynamicState = &ds;
+    pi2.pRasterizationState = &rs;
+    pi2.pMultisampleState = &ms;
+    pi2.pDepthStencilState = &dss;
+    pi2.pColorBlendState = &bs;
+    pi2.layout = pipelineLayout;
+    pi2.renderPass = c.render_pass;
+    pi2.subpass = 0;
+    vkCreateGraphicsPipelines(c.device, VK_NULL_HANDLE, 1, &pi2, nullptr, &pipeline);
 
-    VkPipelineShaderStageCreateInfo shaderStages[] = { vertShaderStageInfo, fragShaderStageInfo };
-
-    auto bindingDescription = Vertex::getBindingDescription();
-    auto attributeDescriptions = Vertex::getAttributeDescriptions();
-
-    VkPipelineVertexInputStateCreateInfo vertexInputInfo{};
-    vertexInputInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO;
-    vertexInputInfo.vertexBindingDescriptionCount = 1;
-    vertexInputInfo.pVertexBindingDescriptions = &bindingDescription;
-    vertexInputInfo.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size());
-    vertexInputInfo.pVertexAttributeDescriptions = attributeDescriptions.data();
-
-    VkPipelineInputAssemblyStateCreateInfo inputAssembly{};
-    inputAssembly.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO;
-    inputAssembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
-    inputAssembly.primitiveRestartEnable = VK_FALSE;
-
-    std::vector<VkDynamicState> dynamicStates = { VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR };
-    VkPipelineDynamicStateCreateInfo dynamicState{};
-    dynamicState.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
-    dynamicState.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size());
-    dynamicState.pDynamicStates = dynamicStates.data();
-
-    VkPipelineRasterizationStateCreateInfo rasterizer{};
-    rasterizer.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO;
-    rasterizer.depthClampEnable = VK_FALSE;
-    rasterizer.rasterizerDiscardEnable = VK_FALSE;
-    rasterizer.polygonMode = VK_POLYGON_MODE_FILL;
-    rasterizer.lineWidth = 1.0f;
-    rasterizer.cullMode = VK_CULL_MODE_NONE;  // Отключаем culling для надежности
-    rasterizer.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
-
-    VkPipelineMultisampleStateCreateInfo multisampling{};
-    multisampling.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
-    multisampling.sampleShadingEnable = VK_FALSE;
-    multisampling.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT;
-
-    VkPipelineDepthStencilStateCreateInfo depthStencil{};
-    depthStencil.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO;
-    depthStencil.depthTestEnable = VK_TRUE;
-    depthStencil.depthWriteEnable = VK_TRUE;
-    depthStencil.depthCompareOp = VK_COMPARE_OP_LESS;
-    depthStencil.depthBoundsTestEnable = VK_FALSE;
-    depthStencil.stencilTestEnable = VK_FALSE;
-
-    VkPipelineColorBlendAttachmentState colorBlendAttachment{};
-    colorBlendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-    colorBlendAttachment.blendEnable = VK_FALSE;
-
-    VkPipelineColorBlendStateCreateInfo colorBlending{};
-    colorBlending.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
-    colorBlending.logicOpEnable = VK_FALSE;
-    colorBlending.attachmentCount = 1;
-    colorBlending.pAttachments = &colorBlendAttachment;
-
-    VkGraphicsPipelineCreateInfo pipelineInfo{};
-    pipelineInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    pipelineInfo.stageCount = 2;
-    pipelineInfo.pStages = shaderStages;
-    pipelineInfo.pVertexInputState = &vertexInputInfo;
-    pipelineInfo.pInputAssemblyState = &inputAssembly;
-    pipelineInfo.pDynamicState = &dynamicState;
-    pipelineInfo.pRasterizationState = &rasterizer;
-    pipelineInfo.pMultisampleState = &multisampling;
-    pipelineInfo.pDepthStencilState = &depthStencil;
-    pipelineInfo.pColorBlendState = &colorBlending;
-    pipelineInfo.layout = pipelineLayout;
-    pipelineInfo.renderPass = graphics::internal::context.render_pass;
-    pipelineInfo.subpass = 0;
-
-    vkCreateGraphicsPipelines(graphics::internal::context.device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &graphicsPipeline);
-
-    vkDestroyShaderModule(graphics::internal::context.device, fragShaderModule, nullptr);
-    vkDestroyShaderModule(graphics::internal::context.device, vertShaderModule, nullptr);
-
-    destroyStagingResources();
+    vkDestroyShaderModule(c.device, vertMod, nullptr);
+    vkDestroyShaderModule(c.device, fragMod, nullptr);
+    destroyStaging();
     return true;
 }
 
 void shutdown() {
-    auto& ctx = graphics::internal::context;
-    vkQueueWaitIdle(ctx.graphics_queue);
-
-    vkDestroyPipeline(ctx.device, graphicsPipeline, nullptr);
-    vkDestroyPipelineLayout(ctx.device, pipelineLayout, nullptr);
-    vkDestroyDescriptorPool(ctx.device, descriptorPool, nullptr);
-    vkDestroyDescriptorSetLayout(ctx.device, descriptorSetLayout, nullptr);
-
-    vmaDestroyBuffer(ctx.allocator, uniformBuffer, uniformBufferAllocation);
-    vmaDestroyBuffer(ctx.allocator, indexBuffer, indexBufferAllocation);
-    vmaDestroyBuffer(ctx.allocator, vertexBuffer, vertexBufferAllocation);
+    auto& c = graphics::internal::context;
+    vkQueueWaitIdle(c.graphics_queue);
+    vkDestroyPipeline(c.device, pipeline, nullptr);
+    vkDestroyPipelineLayout(c.device, pipelineLayout, nullptr);
+    vkDestroyDescriptorPool(c.device, descPool, nullptr);
+    vkDestroyDescriptorSetLayout(c.device, modelLayout, nullptr);
+    vkDestroyDescriptorSetLayout(c.device, sceneLayout, nullptr);
+    vmaDestroyBuffer(c.allocator, modelBuf, modelAlloc);
+    vmaDestroyBuffer(c.allocator, sceneBuf, sceneAlloc);
+    vmaDestroyBuffer(c.allocator, indexBuffer, indexAlloc);
+    vmaDestroyBuffer(c.allocator, vertexBuffer, vertexAlloc);
 }
 
 void update(double time) {
-    rotation = static_cast<float>(time) * 0.5f;
+    // --- Управление камерой ---
+    ImGuiIO& io = ImGui::GetIO();
 
-    UniformBufferObject ubo{};
-    ubo.model = glm::rotate(glm::mat4(1.0f), rotation, glm::vec3(0.0f, 1.0f, 0.0f));
-    ubo.model = glm::rotate(ubo.model, rotation * 0.5f, glm::vec3(1.0f, 0.0f, 0.0f));
+    // Не двигаем камеру, если фокус на окне ImGui (поле ввода, кнопка и т.д.)
+    if (!io.WantCaptureKeyboard) {
+        // Направление "вперёд" из yaw/pitch
+        glm::vec3 forward(
+            std::cos(glm::radians(camera.yaw)) * std::cos(glm::radians(camera.pitch)),
+            std::sin(glm::radians(camera.pitch)),
+            std::sin(glm::radians(camera.yaw)) * std::cos(glm::radians(camera.pitch))
+        );
+        forward = glm::normalize(forward);
 
-    ubo.view = glm::lookAt(glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        // Вектор "вправо" — горизонтальный, перпендикулярно forward
+        glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
 
-    float aspectRatio = static_cast<float>(graphics::internal::context.swapchain_extent.width) / static_cast<float>(graphics::internal::context.swapchain_extent.height);
-    ubo.proj = glm::perspective(glm::radians(45.0f), aspectRatio, 0.1f, 10.0f);
-    ubo.proj[1][1] *= -1.0f;
+        float speed = 3.0f; // единиц в секунду
+        if (io.KeyShift) speed *= 3.0f; // Shift — ускорение
+        float dt = 1.0f / 60.0f; // грубая оценка; можно точнее через glfwGetTime
+
+        if (ImGui::IsKeyDown(ImGuiKey_W)) camera.position += forward * speed * dt;
+        if (ImGui::IsKeyDown(ImGuiKey_S)) camera.position -= forward * speed * dt;
+        if (ImGui::IsKeyDown(ImGuiKey_D)) camera.position += right * speed * dt;
+        if (ImGui::IsKeyDown(ImGuiKey_A)) camera.position -= right * speed * dt;
+        if (ImGui::IsKeyDown(ImGuiKey_E)) camera.position.y += speed * dt;
+        if (ImGui::IsKeyDown(ImGuiKey_Q)) camera.position.y -= speed * dt;
+    }
+
+    // Мышь: ЛКМ + перетаскивание — поворот камеры
+    if (!io.WantCaptureMouse) {
+        if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+            camera.yaw   += io.MouseDelta.x * 0.3f;
+            camera.pitch -= io.MouseDelta.y * 0.3f;
+            camera.pitch = glm::clamp(camera.pitch, -89.0f, 89.0f);
+        }
+        // Колесо — приближение/отдаление
+        if (io.MouseWheel != 0.0f) {
+            glm::vec3 forward(
+                std::cos(glm::radians(camera.yaw)) * std::cos(glm::radians(camera.pitch)),
+                std::sin(glm::radians(camera.pitch)),
+                std::sin(glm::radians(camera.yaw)) * std::cos(glm::radians(camera.pitch))
+            );
+            camera.position += forward * io.MouseWheel * 0.5f;
+        }
+    }
+
+    // --- Матрицы и буферы (как было) ---
+    glm::vec3 forward(
+        std::cos(glm::radians(camera.yaw)) * std::cos(glm::radians(camera.pitch)),
+        std::sin(glm::radians(camera.pitch)),
+        std::sin(glm::radians(camera.yaw)) * std::cos(glm::radians(camera.pitch))
+    );
+    glm::mat4 view = glm::lookAt(camera.position, camera.position + forward, glm::vec3(0,1,0));
+
+    float aspect = (float)graphics::internal::context.swapchain_extent.width /
+                   (float)graphics::internal::context.swapchain_extent.height;
+    glm::mat4 proj = glm::perspective(glm::radians(camera.fov), aspect, 0.1f, 100.0f);
+    proj[1][1] *= -1.0f;
+
+    SceneData sd{};
+    sd.view = view;
+    sd.proj = proj;
+    sd.cameraPos = glm::vec4(camera.position, 1.0f);
+    sd.ambientColorIntensity = glm::vec4(ambientColor, ambientIntensity);
+    sd.lightDirectionIntensity = glm::vec4(glm::normalize(light.direction), light.intensity);
+    sd.lightColor = glm::vec4(light.color, 1.0f);
 
     void* data;
-    vmaMapMemory(graphics::internal::context.allocator, uniformBufferAllocation, &data);
-    memcpy(data, &ubo, sizeof(ubo));
-    vmaUnmapMemory(graphics::internal::context.allocator, uniformBufferAllocation);
+    vmaMapMemory(graphics::internal::context.allocator, sceneAlloc, &data);
+    memcpy(data, &sd, sizeof(sd));
+    vmaUnmapMemory(graphics::internal::context.allocator, sceneAlloc);
+
+    ModelData md{};
+    md.model = glm::mat4(1.0f);
+    md.albedo = glm::vec4(material.albedo, 1.0f);
+    md.specularShininess = glm::vec4(material.specularColor, material.shininess);
+    vmaMapMemory(graphics::internal::context.allocator, modelAlloc, &data);
+    memcpy(data, &md, sizeof(md));
+    vmaUnmapMemory(graphics::internal::context.allocator, modelAlloc);
+
+    // --- ImGUI ---
+    ImGui::Begin("Camera");
+    ImGui::SliderFloat3("Position", &camera.position.x, -10.0f, 10.0f);
+    ImGui::SliderFloat("Yaw", &camera.yaw, -180.0f, 180.0f);
+    ImGui::SliderFloat("Pitch", &camera.pitch, -89.0f, 89.0f);
+    ImGui::SliderFloat("FOV", &camera.fov, 1.0f, 120.0f);
+    ImGui::TextDisabled("WASD — движение, QE — вверх/вниз");
+    ImGui::TextDisabled("ЛКМ + тянуть — поворот, колесо — зум");
+    ImGui::TextDisabled("Shift — ускорение");
+    ImGui::End();
+
+    ImGui::Begin("Light");
+    ImGui::SliderFloat3("Direction", &light.direction.x, -1.0f, 1.0f);
+    ImGui::ColorEdit3("Color", &light.color.x);
+    ImGui::SliderFloat("Intensity", &light.intensity, 0.0f, 5.0f);
+    ImGui::End();
+
+    ImGui::Begin("Material");
+    ImGui::ColorEdit3("Albedo", &material.albedo.x);
+    ImGui::ColorEdit3("Specular", &material.specularColor.x);
+    ImGui::SliderFloat("Shininess", &material.shininess, 1.0f, 256.0f);
+    ImGui::End();
+
+    ImGui::Begin("Ambient");
+    ImGui::ColorEdit3("Color", &ambientColor.x);
+    ImGui::SliderFloat("Intensity", &ambientIntensity, 0.0f, 1.0f);
+    ImGui::End();
 }
 
 void render(const graphics::internal::FrameData& fd) {
-    VkClearValue clearValues[2];
-    clearValues[0].color = { {0.1f, 0.1f, 0.15f, 1.0f} };
-    clearValues[1].depthStencil = { 1.0f, 0 };
+    VkClearValue clear[2]{};
+    clear[0].color = {{0.1f, 0.1f, 0.15f, 1.0f}};
+    clear[1].depthStencil = {1.0f, 0};
 
-    VkRenderPassBeginInfo renderPassBegin{};
-    renderPassBegin.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
-    renderPassBegin.renderPass = graphics::internal::context.render_pass;
-    renderPassBegin.framebuffer = fd.framebuffer;
-    renderPassBegin.renderArea.offset = { 0, 0 };
-    renderPassBegin.renderArea.extent = graphics::internal::context.swapchain_extent;
-    renderPassBegin.clearValueCount = 2;
-    renderPassBegin.pClearValues = clearValues;
+    VkRenderPassBeginInfo rp{};
+    rp.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+    rp.renderPass = graphics::internal::context.render_pass;
+    rp.framebuffer = fd.framebuffer;
+    rp.renderArea.extent = graphics::internal::context.swapchain_extent;
+    rp.clearValueCount = 2;
+    rp.pClearValues = clear;
 
-    vkCmdBeginRenderPass(fd.command_buffer, &renderPassBegin, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBeginRenderPass(fd.command_buffer, &rp, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
 
-    vkCmdBindPipeline(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, graphicsPipeline);
+    VkViewport vp{};
+    vp.width = (float)graphics::internal::context.swapchain_extent.width;
+    vp.height = (float)graphics::internal::context.swapchain_extent.height;
+    vp.maxDepth = 1.0f;
+    vkCmdSetViewport(fd.command_buffer, 0, 1, &vp);
 
-    VkViewport viewport{};
-    viewport.x = 0.0f;
-    viewport.y = 0.0f;
-    viewport.width = static_cast<float>(graphics::internal::context.swapchain_extent.width);
-    viewport.height = static_cast<float>(graphics::internal::context.swapchain_extent.height);
-    viewport.minDepth = 0.0f;
-    viewport.maxDepth = 1.0f;
-    vkCmdSetViewport(fd.command_buffer, 0, 1, &viewport);
+    VkRect2D sc{};
+    sc.extent = graphics::internal::context.swapchain_extent;
+    vkCmdSetScissor(fd.command_buffer, 0, 1, &sc);
 
-    VkRect2D scissor{};
-    scissor.offset = { 0, 0 };
-    scissor.extent = graphics::internal::context.swapchain_extent;
-    vkCmdSetScissor(fd.command_buffer, 0, 1, &scissor);
-
-    VkBuffer vertexBuffers[] = { vertexBuffer };
-    VkDeviceSize offsets[] = { 0 };
-    vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, vertexBuffers, offsets);
+    VkBuffer vb = vertexBuffer;
+    VkDeviceSize off = 0;
+    vkCmdBindVertexBuffers(fd.command_buffer, 0, 1, &vb, &off);
     vkCmdBindIndexBuffer(fd.command_buffer, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
 
-    vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+    VkDescriptorSet sets[2] = { sceneSet, modelSet };
+    vkCmdBindDescriptorSets(fd.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            pipelineLayout, 0, 2, sets, 0, nullptr);
 
-    vkCmdDrawIndexed(fd.command_buffer, 108, 1, 0, 0, 0);  // 12 граней * 3 треугольника * 3 индекса = 108
-
+    vkCmdDrawIndexed(fd.command_buffer, 108, 1, 0, 0, 0);
     vkCmdEndRenderPass(fd.command_buffer);
 }
 
