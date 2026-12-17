@@ -15,6 +15,13 @@ layout(std140, set = 1, binding = 0) uniform ModelData {
     vec4 specularShininess;
 } model;
 
+layout(push_constant) uniform PushConstants {
+    mat4 lightViewProj;
+    float shadowBias;
+    float shadowEnabled;
+    float padding[2];
+} pc;
+
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec3 inNormal;
 layout(location = 2) in vec2 inUV;

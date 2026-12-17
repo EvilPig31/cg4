@@ -323,7 +323,7 @@ Context context;
 
 bool initialize(GLFWwindow* const window) {
     vkb::InstanceBuilder ib;
-    auto ibr = ib.require_api_version(VK_MAKE_VERSION(1, 1, 0))
+    auto ibr = ib.require_api_version(VK_MAKE_VERSION(1, 3, 0))
         .request_validation_layers()
         .build();
     auto vkb_instance = ibr.value();
@@ -335,8 +335,14 @@ bool initialize(GLFWwindow* const window) {
         std::cerr << message << '\n';
         return false;
     }
+    VkPhysicalDeviceVulkan13Features features13{};
+    features13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+    features13.dynamicRendering = VK_TRUE;
+
     vkb::PhysicalDeviceSelector pds(vkb_instance, vk_surface);
     auto pds_result = pds.prefer_gpu_device_type(vkb::PreferredDeviceType::discrete)
+        .set_minimum_version(1, 3)
+        .set_required_features_13(features13)
         .require_present()
         .select();
     if (!pds_result) {
@@ -614,7 +620,6 @@ retry_acquire:
     }
     vkResetFences(context.device, 1, &vk_fence_frame_in_flight);
     
-    // НАЧИНАЕМ COMMAND BUFFER
     vkResetCommandBuffer(vk_command_buffer, 0);
     VkCommandBufferBeginInfo beginInfo{};
     beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -628,7 +633,6 @@ retry_acquire:
 }
 
 void submitAndPresent() {
-    // ЗАКАНЧИВАЕМ COMMAND BUFFER
     vkEndCommandBuffer(vk_command_buffer);
     
     drawImGUI();

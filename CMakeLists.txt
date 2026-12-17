@@ -54,6 +54,8 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${stb_SOURCE_DIR}
 )
 
+target_compile_definitions(${PROJECT_NAME} PRIVATE -D_USE_MATH_DEFINES -DGLM_FORCE_DEPTH_ZERO_TO_ONE)
+target_compile_definitions(${PROJECT_NAME} PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE)
 target_sources(${PROJECT_NAME} PRIVATE
     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_vulkan.cpp
@@ -78,8 +80,9 @@ if(GLSLC_FOUND)
         list(APPEND _SHADER_BINARIES ${SHADER_BINARY_PATH})
     endmacro()
 
-    compile_shader(shader.vert)
-    compile_shader(shader.frag)
+compile_shader(shader.vert)
+compile_shader(shader.frag)
+compile_shader(shadow.vert)
 
     add_custom_target(shaders DEPENDS ${_SHADER_BINARIES})
     add_dependencies(${PROJECT_NAME} shaders)

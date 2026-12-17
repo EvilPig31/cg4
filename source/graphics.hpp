@@ -12,4 +12,6 @@ namespace graphics {
                       VkBuffer& buffer, VmaAllocation& allocation);
     void copyBuffer(VkDevice device, VkBuffer srcBuffer, VkBuffer dstBuffer, VkDeviceSize size,
                     VkQueue graphicsQueue, VkCommandPool commandPool);
+    VkSampler createSampler(VkDevice device);
+    void destroySampler(VkDevice device, VkSampler& sampler);
 }
