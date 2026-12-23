@@ -78,11 +78,12 @@ int main() {
 		glfwPollEvents();
 		ImGui_ImplGlfw_NewFrame();
 
+		graphics::internal::FrameData fd = graphics::internal::prepare();
+		if (fd.command_buffer == VK_NULL_HANDLE) break;
+
 		ImGui::NewFrame();
 		application::update(time);
 		ImGui::Render();
-
-		graphics::internal::FrameData fd = graphics::internal::prepare();
 		application::render(fd);
 		graphics::internal::submitAndPresent();
 	}

@@ -223,7 +223,7 @@ int currentTexture = 0;
 
 struct Camera {
     glm::vec3 position = glm::vec3(0.0f, 2.0f, 5.0f);
-    float yaw = 0.0f, pitch = -10.0f, fov = 45.0f;
+    float yaw = -90.0f, pitch = -21.8f, fov = 45.0f;
 } camera;
 
 struct Light {
@@ -316,7 +316,7 @@ bool createShadowResources() {
     samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     samplerInfo.compareEnable = VK_TRUE;
-    samplerInfo.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    samplerInfo.compareOp = VK_COMPARE_OP_LESS;
     samplerInfo.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
     samplerInfo.minLod = 0.0f;
     samplerInfo.maxLod = 1.0f;
@@ -1054,6 +1054,10 @@ void render(const graphics::internal::FrameData& fd) {
     vkCmdBindIndexBuffer(cmd, indexBuffer, 0, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd, 108, 1, 0, 0, 0);
 
+    vkCmdBindVertexBuffers(cmd, 0, 1, &floorVertexBuffer, &offset);
+    vkCmdBindIndexBuffer(cmd, floorIndexBuffer, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdDrawIndexed(cmd, floorIndexCount, 1, 0, 0, 0);
+
     vkCmdEndRendering(cmd);
     shadowInitialized = true;
 
@@ -1068,7 +1072,7 @@ void render(const graphics::internal::FrameData& fd) {
     toShader.image = shadowImage;
     toShader.subresourceRange = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1};
 
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
         VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toShader);
 
     VkClearValue clear[2]{};
